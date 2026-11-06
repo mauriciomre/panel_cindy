@@ -9,7 +9,38 @@ header('Cache-Control: no-store');
 function out($d, int $code = 200) { http_response_code($code); echo json_encode($d, JSON_UNESCAPED_UNICODE); exit; }
 function fail(string $m, int $code = 400) { out(['error' => $m], $code); }
 
+// Recuperación de la contraseña de un administrador sin perder datos. Quien tiene acceso al
+// Administrador de archivos del hosting crea data/reset-password.txt con
+//   línea 1: usuario (se puede omitir si hay un solo administrador activo)
+//   línea 2: contraseña nueva (mínimo 8 caracteres)
+// La próxima petición la aplica y borra el archivo. data/ está bloqueado por data/.htaccess,
+// así que el archivo solo se puede crear con acceso al servidor.
+function applyPendingReset(PDO $db): void {
+    $f = __DIR__ . '/data/reset-password.txt';
+    if (!is_file($f)) return;
+    $raw = (string)@file_get_contents($f);
+    // Primero borrar: si no se puede borrar, no se aplica (evita reaplicarlo en cada petición).
+    if (!@unlink($f)) { error_log('panel_cindy: no se pudo borrar reset-password.txt, reseteo cancelado'); return; }
+    $lines = array_values(array_filter(array_map('trim', preg_split('/\R/', $raw)), 'strlen'));
+    if (!$lines) { error_log('panel_cindy: reset-password.txt vacío'); return; }
+    $pass = count($lines) === 1 ? $lines[0] : $lines[1];
+    if (strlen($pass) < 8) { error_log('panel_cindy: reseteo cancelado, la contraseña tiene menos de 8 caracteres'); return; }
+    if (count($lines) === 1) {
+        $admins = $db->query("SELECT id, usuario FROM users WHERE rol='admin' AND activo=1")->fetchAll();
+        if (count($admins) !== 1) { error_log('panel_cindy: reseteo cancelado, hay que indicar el usuario (administradores activos: ' . count($admins) . ')'); return; }
+        $target = $admins[0];
+    } else {
+        $s = $db->prepare("SELECT id, usuario FROM users WHERE usuario = ? AND rol='admin' AND activo=1");
+        $s->execute([strtolower($lines[0])]);
+        $target = $s->fetch();
+        if (!$target) { error_log('panel_cindy: reseteo cancelado, no hay un administrador activo con ese usuario'); return; }
+    }
+    $db->prepare('UPDATE users SET pass_hash = ? WHERE id = ?')->execute([password_hash($pass, PASSWORD_DEFAULT), $target['id']]);
+    error_log('panel_cindy: contraseña reseteada por archivo para el usuario ' . $target['usuario']);
+}
+
 $db = getDB();
+applyPendingReset($db);
 $action = $_GET['action'] ?? '';
 $in = [];
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
