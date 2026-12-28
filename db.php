@@ -42,5 +42,9 @@ function getDB(): PDO {
         orden_fav INTEGER,
         PRIMARY KEY (user_id, app_id)
     )");
+    // Cuenta Cindy (Clerk): id del usuario de Clerk. NULL = solo login propio del panel.
+    $cols = array_column($db->query('PRAGMA table_info(users)')->fetchAll(), 'name');
+    if (!in_array('clerk_id', $cols, true)) $db->exec('ALTER TABLE users ADD COLUMN clerk_id TEXT');
+    $db->exec('CREATE UNIQUE INDEX IF NOT EXISTS users_clerk_id ON users(clerk_id)');
     return $db;
 }

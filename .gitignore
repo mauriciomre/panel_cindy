@@ -1,1 +1,2 @@
 data/*.sqlite*
+data/clerk-jwks.json

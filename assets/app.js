@@ -1,5 +1,7 @@
 'use strict';
-const S = { user: null, setup: false, cats: [], apps: [], edit: false, q: '', loaded: false };
+const S = { user: null, setup: false, cats: [], apps: [], edit: false, q: '', loaded: false, clerkPk: '' };
+const ROL = { admin: 'Administrador', user: 'Usuario', salon: 'Salón' };
+const VIS = [['salon', 'Todos, incluido salón'], ['todos', 'Usuarios y administradores (sin salón)'], ['admin', 'Solo administradores']];
 const $app = document.getElementById('app');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -18,7 +20,7 @@ function toast(msg) {
 }
 async function load() {
   const d = await api('state');
-  S.user = d.user; S.setup = !!d.setup;
+  S.user = d.user; S.setup = !!d.setup; S.clerkPk = d.clerk_pk || '';
   if (d.user) { S.cats = d.categorias; S.apps = d.apps; }
   S.loaded = true; render();
 }
@@ -84,7 +86,9 @@ const addTile = cid => `<button class="tile add-tile" data-a="app-new" data-cat=
 const grid = (items, gid) => `<div class="grid" data-g="${gid}">${items.map(a => tile(a, gid)).join('')}</div>`;
 
 function tile(a, gid) {
-  const tags = (a.visibilidad === 'admin' && a.owner_id === null ? `<span class="tag">${icon('lock', 11)} Solo admin</span>` : '') + (a.owner_id !== null ? '<span class="tag">Mío</span>' : '');
+  const tags = (a.visibilidad === 'admin' && a.owner_id === null ? `<span class="tag">${icon('lock', 11)} Solo admin</span>` : '')
+    + (a.visibilidad === 'salon' && a.owner_id === null && S.user.rol !== 'salon' ? `<span class="tag">${icon('store', 11)} Salón</span>` : '')
+    + (a.owner_id !== null ? '<span class="tag">Mío</span>' : '');
   const attrs = `data-id="${a.id}" data-g="${gid}"`;
   if (!S.edit) {
     return `<a class="tile" href="${esc(a.url)}" target="_blank" rel="noopener" ${attrs}>
@@ -111,11 +115,13 @@ function renderAuth() {
     <div class="brand">CINDY<small>PANEL</small></div>
     <h1>${setup ? 'Crear administrador' : 'Ingresá a tu panel'}</h1>
     <p class="sub">${setup ? 'Primera vez: creá la cuenta con la que vas a administrar el panel.' : 'Todas las herramientas del equipo en un solo lugar.'}</p>
+    ${!setup && S.clerkPk ? `<button type="button" class="btn primary" id="cc-btn" style="width:100%" disabled>Cargando cuenta Cindy…</button>
+    <p class="err" id="cc-err" role="alert"></p><div class="sep"><span>o con tu usuario del panel</span></div>` : ''}
     ${setup ? '<label class="f" for="nombre">Tu nombre</label><input class="in" id="nombre" name="name" required maxlength="60" autocomplete="name">' : ''}
     <label class="f" for="usuario">Usuario</label><input class="in" id="usuario" name="username" required maxlength="40" autocomplete="username" autocapitalize="none" spellcheck="false">
     <label class="f" for="password">Contraseña${setup ? ' (mínimo 8 caracteres)' : ''}</label><input class="in" id="password" name="password" type="password" required autocomplete="${setup ? 'new-password' : 'current-password'}">
     <p class="err" id="err" role="alert"></p>
-    <button class="btn primary" style="width:100%;margin-top:8px">${setup ? 'Crear y entrar' : 'Entrar'}</button>
+    <button class="btn ${!setup && S.clerkPk ? '' : 'primary'}" style="width:100%;margin-top:8px">${setup ? 'Crear y entrar' : 'Entrar'}</button>
   </form></div>`;
   document.getElementById('auth').onsubmit = async e => {
     e.preventDefault();
@@ -124,6 +130,39 @@ function renderAuth() {
     catch (er) { document.getElementById('err').textContent = er.message; }
   };
   document.getElementById(setup ? 'nombre' : 'usuario').focus();
+  if (!setup && S.clerkPk) prepararCuentaCindy();
+}
+
+/* ---------- Cuenta Cindy (Clerk) ---------- */
+// Al tocar el botón queda una marca en la pestaña: cuando vuelve la sesión de Clerk (con o sin recarga)
+// se canjea el token por la sesión del panel. Sin la marca no se entra solo (por ejemplo después de Salir).
+const CC_MARCA = 'panel-cuenta-cindy';
+let ccEscucha = false, ccEntrando = false;
+async function prepararCuentaCindy() {
+  const b = document.getElementById('cc-btn');
+  const c = await CuentaCindy.cargar(S.clerkPk);
+  if (!document.getElementById('cc-btn')) return; // la pantalla cambió mientras cargaba
+  if (!c) { b.textContent = 'Cuenta Cindy no disponible'; return; }
+  b.disabled = false; b.textContent = 'Entrar con cuenta Cindy';
+  b.onclick = () => {
+    sessionStorage.setItem(CC_MARCA, '1');
+    if (CuentaCindy.conSesion()) entrarConCuentaCindy(); else CuentaCindy.abrirIngreso();
+  };
+  if (!ccEscucha) { ccEscucha = true; CuentaCindy.alCambiar(() => { if (sessionStorage.getItem(CC_MARCA) && CuentaCindy.conSesion() && !S.user) entrarConCuentaCindy(); }); }
+  if (sessionStorage.getItem(CC_MARCA) && CuentaCindy.conSesion()) entrarConCuentaCindy();
+}
+async function entrarConCuentaCindy() {
+  if (ccEntrando) return; ccEntrando = true;
+  try {
+    const token = await CuentaCindy.token();
+    if (!token) throw new Error('No hay una cuenta Cindy abierta');
+    await api('clerk_login', { token });
+    sessionStorage.removeItem(CC_MARCA);
+    await load();
+  } catch (e) {
+    sessionStorage.removeItem(CC_MARCA);
+    const el = document.getElementById('cc-err'); if (el) el.textContent = e.message; else toast(e.message);
+  } finally { ccEntrando = false; }
 }
 
 /* ---------- Modales ---------- */
@@ -153,7 +192,7 @@ function appForm(app, catId) {
       <label class="f" for="a-u">Dirección (URL)</label><input class="in" id="a-u" required maxlength="500" placeholder="https://…" value="${esc(app?.url)}" inputmode="url" autocapitalize="none">
       <label class="f" for="a-d">Descripción corta (opcional)</label><input class="in" id="a-d" maxlength="140" value="${esc(app?.descripcion)}">
       <label class="f" for="a-c">Categoría</label><select class="in" id="a-c">${catOpts}</select>
-      <div id="a-vis" ${personal ? 'hidden' : ''}><label class="f" for="a-v">Quién la ve</label><select class="in" id="a-v"><option value="todos" ${app?.visibilidad !== 'admin' ? 'selected' : ''}>Todo el equipo</option><option value="admin" ${app?.visibilidad === 'admin' ? 'selected' : ''}>Solo administradores</option></select></div>
+      <div id="a-vis" ${personal ? 'hidden' : ''}><label class="f" for="a-v">Quién la ve</label><select class="in" id="a-v">${VIS.map(([v, t]) => `<option value="${v}" ${(app?.visibilidad || 'todos') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
       <label class="f">Ícono</label><div class="icons">${PICKABLE.map(n => `<button type="button" data-i="${n}" class="${n === icono ? 'sel' : ''}" aria-label="${n}">${icon(n, 20)}</button>`).join('')}</div>
       <p class="err" id="err" role="alert"></p>
       <div class="modal-actions"><button type="button" class="btn" data-x>Cancelar</button><button class="btn primary">Guardar</button></div>
@@ -183,7 +222,7 @@ function catForm(cat) {
 async function usersModal() {
   let list;
   try { list = (await api('users')).users; } catch (e) { return toast(e.message); }
-  const rows = list.map(u => `<div class="row"><div class="grow"><b>${esc(u.nombre)}</b> <small>${esc(u.usuario)} · ${u.rol === 'admin' ? 'Administrador' : 'Usuario'}${u.activo ? '' : ' · Desactivado'}</small></div>
+  const rows = list.map(u => `<div class="row"><div class="grow"><b>${esc(u.nombre)}</b> <small>${esc(u.usuario)} · ${ROL[u.rol] || u.rol}${u.cuenta_cindy ? ' · Cuenta Cindy' : ''}${u.activo ? '' : ' · Desactivado'}</small></div>
     <button class="chip" data-ue="${u.id}" aria-label="Editar ${esc(u.nombre)}">${icon('pencil', 16)}</button>${u.id !== S.user.id ? `<button class="chip danger" data-ud="${u.id}" aria-label="Borrar ${esc(u.nombre)}">${icon('trash', 16)}</button>` : ''}</div>`).join('');
   modal(`<h2>Usuarios</h2>${rows}<div class="modal-actions"><button class="btn" data-x>Cerrar</button><button class="btn primary" data-un>${icon('plus', 18)} Nuevo usuario</button></div>`, o => {
     o.querySelector('[data-x]').onclick = closeModal;
@@ -200,8 +239,9 @@ function userForm(u) {
   modal(`<h2>${u ? 'Editar usuario' : 'Nuevo usuario'}</h2><form id="uf">
     ${u ? '' : '<label class="f" for="u-u">Usuario</label><input class="in" id="u-u" required maxlength="40" autocapitalize="none" spellcheck="false">'}
     <label class="f" for="u-n">Nombre</label><input class="in" id="u-n" required maxlength="60" value="${esc(u?.nombre)}">
-    <label class="f" for="u-p">${u ? 'Nueva contraseña (vacío = no cambia)' : 'Contraseña (mínimo 8)'}</label><input class="in" id="u-p" type="password" autocomplete="new-password" ${u ? '' : 'required'}>
-    <label class="f" for="u-r">Rol</label><select class="in" id="u-r"><option value="user" ${u?.rol !== 'admin' ? 'selected' : ''}>Usuario</option><option value="admin" ${u?.rol === 'admin' ? 'selected' : ''}>Administrador</option></select>
+    ${u?.cuenta_cindy ? `<p class="sub" style="color:var(--ink-2);margin:8px 0 0">Entra con su cuenta Cindy (${esc(u.usuario)}).</p>` : ''}
+    <label class="f" for="u-p">${u ? (u.cuenta_cindy && !u.tiene_clave ? 'Contraseña del panel (opcional, vacío = solo cuenta Cindy)' : 'Nueva contraseña (vacío = no cambia)') : 'Contraseña (mínimo 8)'}</label><input class="in" id="u-p" type="password" autocomplete="new-password" ${u ? '' : 'required'}>
+    <label class="f" for="u-r">Rol</label><select class="in" id="u-r">${Object.entries(ROL).reverse().map(([v, t]) => `<option value="${v}" ${(u?.rol || 'user') === v ? 'selected' : ''}>${t}</option>`).join('')}</select>
     ${u ? `<label class="f" for="u-a">Estado</label><select class="in" id="u-a"><option value="1" ${u.activo ? 'selected' : ''}>Activo</option><option value="0" ${!u.activo ? 'selected' : ''}>Desactivado</option></select>` : ''}
     <p class="err" id="err" role="alert"></p><div class="modal-actions"><button type="button" class="btn" data-x>Volver</button><button class="btn primary">Guardar</button></div></form>`, o => {
     o.querySelector('[data-x]').onclick = usersModal;
@@ -215,14 +255,20 @@ function userForm(u) {
 }
 
 function accountModal() {
-  modal(`<h2>${esc(S.user.nombre)}</h2><p class="sub" style="color:var(--ink-2);margin:0 0 8px">${esc(S.user.usuario)} · ${S.user.rol === 'admin' ? 'Administrador' : 'Usuario'}</p>
-    <form id="pf"><label class="f" for="p-a">Contraseña actual</label><input class="in" id="p-a" type="password" autocomplete="current-password" required>
+  modal(`<h2>${esc(S.user.nombre)}</h2><p class="sub" style="color:var(--ink-2);margin:0 0 8px">${esc(S.user.usuario)} · ${ROL[S.user.rol] || S.user.rol}${S.user.via === 'clerk' ? ' · Entraste con tu cuenta Cindy' : ''}</p>
+    <form id="pf" ${S.user.tiene_clave ? '' : 'hidden'}><label class="f" for="p-a">Contraseña actual</label><input class="in" id="p-a" type="password" autocomplete="current-password" required>
     <label class="f" for="p-n">Nueva contraseña (mínimo 8)</label><input class="in" id="p-n" type="password" autocomplete="new-password" required>
     <p class="err" id="err" role="alert"></p><button class="btn">Cambiar contraseña</button></form>
     <div class="row" style="margin-top:14px;border:0"><div class="grow"><b>Restaurar mi panel</b><small>Borra tus favoritas, ocultas y orden. Tus enlaces propios se conservan.</small></div><button class="btn sm" data-reset>${icon('rotate-ccw', 16)} Restaurar</button></div>
     <div class="modal-actions"><button class="btn" data-x>Cerrar</button><button class="btn danger" data-out>${icon('log-out', 18)} Salir</button></div>`, o => {
     o.querySelector('[data-x]').onclick = closeModal;
-    o.querySelector('[data-out]').onclick = async () => { await api('logout', {}); closeModal(); S.edit = false; S.q = ''; await load(); };
+    o.querySelector('[data-out]').onclick = async () => {
+      // Con cuenta Cindy también se cierra Clerk en este navegador: si no, quien use la PC después
+      // entraría con la cuenta anterior al tocar "Entrar con cuenta Cindy".
+      if (S.user.via === 'clerk' && S.clerkPk) { try { if (await CuentaCindy.cargar(S.clerkPk)) await CuentaCindy.salir(); } catch (e) { /* sigue igual */ } }
+      sessionStorage.removeItem(CC_MARCA);
+      await api('logout', {}); closeModal(); S.edit = false; S.q = ''; await load();
+    };
     o.querySelector('[data-reset]').onclick = () => { if (confirm('¿Restaurar el orden y las preferencias de tu panel?')) { closeModal(); act(() => api('reset_prefs', {}), 'Panel restaurado'); } };
     o.querySelector('#pf').onsubmit = async e => { e.preventDefault(); try { await api('password', { actual: o.querySelector('#p-a').value, nueva: o.querySelector('#p-n').value }); closeModal(); toast('Contraseña cambiada'); } catch (er) { o.querySelector('#err').textContent = er.message; } };
   });

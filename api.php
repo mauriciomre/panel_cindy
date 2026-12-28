@@ -1,5 +1,6 @@
 <?php
 require __DIR__ . '/db.php';
+require __DIR__ . '/clerk.php';
 
 session_set_cookie_params(['httponly' => true, 'samesite' => 'Lax', 'secure' => !empty($_SERVER['HTTPS'])]);
 session_start();
@@ -51,9 +52,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 function me(PDO $db): ?array {
     if (empty($_SESSION['uid'])) return null;
-    $s = $db->prepare('SELECT id, usuario, nombre, rol FROM users WHERE id = ? AND activo = 1');
+    $s = $db->prepare("SELECT id, usuario, nombre, rol, clerk_id IS NOT NULL AS cuenta_cindy, pass_hash <> '' AS tiene_clave FROM users WHERE id = ? AND activo = 1");
     $s->execute([$_SESSION['uid']]);
-    return $s->fetch() ?: null;
+    $u = $s->fetch();
+    if (!$u) return null;
+    $u = ints([$u], ['id', 'cuenta_cindy', 'tiene_clave'])[0];
+    $u['via'] = ($_SESSION['via'] ?? '') === 'clerk' ? 'clerk' : 'propio';
+    return $u;
 }
 function need(PDO $db, bool $admin = false): array {
     $u = me($db);
@@ -72,6 +77,15 @@ function cleanUrl(string $u): string {
     if (!preg_match('#^(https?://[^\s]+|/[^\s]*)$#i', $u)) fail('La dirección debe empezar con https:// o con /');
     return $u;
 }
+// Roles: admin > user ("Usuario") > salon. Visibilidad de las herramientas del equipo:
+//   salon = todos, incluido salón · todos = usuarios y administradores · admin = solo administradores
+const ROLES = ['admin', 'user', 'salon'];
+function visiblesPara(string $rol): string {
+    if ($rol === 'admin') return '1';
+    if ($rol === 'user') return "a.visibilidad IN ('todos','salon')";
+    return "a.visibilidad = 'salon'";
+}
+function rolValido($r): string { return in_array($r, ROLES, true) ? $r : 'salon'; }
 function countAdmins(PDO $db): int { return (int)$db->query("SELECT COUNT(*) FROM users WHERE rol='admin' AND activo=1")->fetchColumn(); }
 
 function seed(PDO $db): void {
@@ -99,14 +113,14 @@ switch ($action) {
 
 case 'state': {
     $u = me($db);
-    if (!$u) out(['user' => null, 'setup' => (int)$db->query('SELECT COUNT(*) FROM users')->fetchColumn() === 0]);
+    if (!$u) out(['user' => null, 'setup' => (int)$db->query('SELECT COUNT(*) FROM users')->fetchColumn() === 0, 'clerk_pk' => clerk_host() ? CLERK_PUBLISHABLE_KEY : '']);
     $cats = $db->query('SELECT id, nombre, orden FROM categorias ORDER BY orden, id')->fetchAll();
     $s = $db->prepare("SELECT a.id, a.nombre, a.descripcion, a.url, a.icono, a.categoria_id, a.orden AS orden_global, a.visibilidad, a.owner_id,
             COALESCE(p.favorita,0) AS favorita, COALESCE(p.oculta,0) AS oculta, p.orden, p.orden_fav
         FROM apps a LEFT JOIN prefs p ON p.app_id = a.id AND p.user_id = :u
-        WHERE (a.owner_id IS NULL AND (a.visibilidad = 'todos' OR " . ($u['rol'] === 'admin' ? '1' : '0') . ")) OR a.owner_id = :u");
+        WHERE (a.owner_id IS NULL AND (" . visiblesPara($u['rol']) . ")) OR a.owner_id = :u");
     $s->execute([':u' => $u['id']]);
-    out(['user' => ints([$u], ['id'])[0],
+    out(['user' => $u, 'clerk_pk' => clerk_host() ? CLERK_PUBLISHABLE_KEY : '',
          'categorias' => ints($cats, ['id', 'orden']),
          'apps' => ints($s->fetchAll(), ['id', 'categoria_id', 'orden_global', 'owner_id', 'favorita', 'oculta', 'orden', 'orden_fav'])]);
 }
@@ -140,10 +154,37 @@ case 'login': {
     out(['ok' => true]);
 }
 
+case 'clerk_login': {
+    // Entrar con la cuenta Cindy: el navegador manda el token de sesión de Clerk y acá se valida.
+    // La primera vez se crea el usuario del panel con rol "salón"; un admin lo cambia en Usuarios.
+    if ((int)$db->query('SELECT COUNT(*) FROM users')->fetchColumn() === 0) fail('Primero hay que crear el administrador del panel', 403);
+    try { $c = clerk_validar_token((string)($in['token'] ?? '')); }
+    catch (RuntimeException $e) { error_log('panel_cindy: cuenta Cindy rechazada: ' . $e->getMessage()); fail('No se pudo validar la cuenta Cindy. Volvé a intentar.', 401); }
+    $s = $db->prepare('SELECT id, activo FROM users WHERE clerk_id = ?'); $s->execute([$c['sub']]);
+    $r = $s->fetch();
+    if ($r && !(int)$r['activo']) fail('Tu cuenta está desactivada en el panel. Pedile acceso a un administrador.', 403);
+    if (!$r) {
+        $nombre = str(trim(($c['nombre'] ?? '') . ' ' . ($c['apellido'] ?? '')), 60);
+        $base = strtolower(str($c['usuario'] ?? '', 40) ?: str($c['username'] ?? '', 40));
+        if (!preg_match('/^[a-z0-9._-]{3,34}$/', $base)) $base = 'cindy-' . strtolower(substr(preg_replace('/[^a-z0-9]/i', '', $c['sub']), -8));
+        if ($nombre === '') $nombre = $base;
+        // Si el usuario ya existe en el panel (login propio), la cuenta Cindy se crea aparte con sufijo.
+        $usuario = $base; $n = 0;
+        $ex = $db->prepare('SELECT 1 FROM users WHERE usuario = ?');
+        while (true) { $ex->execute([$usuario]); if (!$ex->fetch()) break; $n++; $usuario = $base . '-cindy' . ($n > 1 ? $n : ''); }
+        $db->prepare("INSERT INTO users (usuario, nombre, pass_hash, rol, activo, clerk_id) VALUES (?,?,'','salon',1,?)")->execute([$usuario, $nombre, $c['sub']]);
+        $r = ['id' => (int)$db->lastInsertId()];
+    }
+    session_regenerate_id(true);
+    $_SESSION = ['uid' => (int)$r['id'], 'via' => 'clerk'];
+    out(['ok' => true]);
+}
+
 case 'logout': { $_SESSION = []; session_destroy(); out(['ok' => true]); }
 
 case 'password': {
     $u = need($db);
+    if (!$u['tiene_clave']) fail('Entrás con la cuenta Cindy: la contraseña se cambia ahí, no en el panel');
     $s = $db->prepare('SELECT pass_hash FROM users WHERE id = ?'); $s->execute([$u['id']]);
     if (!password_verify((string)($in['actual'] ?? ''), $s->fetchColumn())) fail('La contraseña actual no coincide', 401);
     if (strlen((string)($in['nueva'] ?? '')) < 8) fail('La nueva contraseña debe tener al menos 8 caracteres');
@@ -193,7 +234,7 @@ case 'app_save': {
     $desc = str($in['descripcion'] ?? '', 140);
     $icono = preg_match('/^[a-z0-9-]{1,30}$/', $in['icono'] ?? '') ? $in['icono'] : 'link';
     $cat = !empty($in['categoria_id']) ? (int)$in['categoria_id'] : null;
-    $vis = ($in['visibilidad'] ?? 'todos') === 'admin' ? 'admin' : 'todos';
+    $vis = in_array($in['visibilidad'] ?? '', ['salon', 'todos', 'admin'], true) ? $in['visibilidad'] : 'todos';
     if ($id) {
         $s = $db->prepare('SELECT owner_id FROM apps WHERE id = ?'); $s->execute([$id]);
         $row = $s->fetch();
@@ -245,13 +286,13 @@ case 'cat_reorder': {
 
 case 'users': {
     need($db, true);
-    out(['users' => ints($db->query('SELECT id, usuario, nombre, rol, activo FROM users ORDER BY nombre')->fetchAll(), ['id', 'activo'])]);
+    out(['users' => ints($db->query("SELECT id, usuario, nombre, rol, activo, clerk_id IS NOT NULL AS cuenta_cindy, pass_hash <> '' AS tiene_clave FROM users ORDER BY nombre")->fetchAll(), ['id', 'activo', 'cuenta_cindy', 'tiene_clave'])]);
 }
 
 case 'user_save': {
     $me = need($db, true);
     $id = (int)($in['id'] ?? 0);
-    $nombre = str($in['nombre'] ?? '', 60); $rol = ($in['rol'] ?? '') === 'admin' ? 'admin' : 'user';
+    $nombre = str($in['nombre'] ?? '', 60); $rol = rolValido($in['rol'] ?? '');
     $activo = isset($in['activo']) && !$in['activo'] ? 0 : 1;
     $pass = (string)($in['password'] ?? '');
     if ($nombre === '') fail('Falta el nombre');
