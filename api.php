@@ -37,6 +37,7 @@ function applyPendingReset(PDO $db): void {
         if (!$target) { error_log('panel_cindy: reseteo cancelado, no hay un administrador activo con ese usuario'); return; }
     }
     $db->prepare('UPDATE users SET pass_hash = ? WHERE id = ?')->execute([password_hash($pass, PASSWORD_DEFAULT), $target['id']]);
+    $db->prepare('DELETE FROM recordados WHERE user_id = ?')->execute([$target['id']]);
     error_log('panel_cindy: contraseña reseteada por archivo para el usuario ' . $target['usuario']);
 }
 
@@ -50,7 +51,43 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $in = json_decode(file_get_contents('php://input'), true) ?: [];
 }
 
+// Sesión que se mantiene en el celular. La de PHP vence a los ~24 minutos sin uso: al volver de una
+// herramienta, el panel pediría el ingreso otra vez. Con esto queda abierta 60 días desde el último uso.
+// Solo se activa si el ingreso viene con "recordar" (lo manda la versión para celular); la PC sigue igual.
+const RECORDAR = 'panel_recordar';
+const RECORDAR_SEGUNDOS = 60 * 86400;
+function cookieRecordar(string $token, int $vence): void {
+    setcookie(RECORDAR, $token, ['expires' => $vence, 'path' => '/', 'httponly' => true, 'samesite' => 'Lax', 'secure' => !empty($_SERVER['HTTPS'])]);
+}
+function hashRecordar(): string {
+    $t = $_COOKIE[RECORDAR] ?? '';
+    return is_string($t) && preg_match('/^[0-9a-f]{64}$/', $t) ? hash('sha256', $t) : '';
+}
+function recordar(PDO $db, int $uid, string $via): void {
+    $token = bin2hex(random_bytes(32)); $vence = time() + RECORDAR_SEGUNDOS;
+    $db->prepare('DELETE FROM recordados WHERE vence < ? OR hash = ?')->execute([time(), hashRecordar()]);
+    $db->prepare('INSERT INTO recordados (hash, user_id, via, vence) VALUES (?,?,?,?)')->execute([hash('sha256', $token), $uid, $via, $vence]);
+    cookieRecordar($token, $vence);
+}
+function retomarSesion(PDO $db): void {
+    $h = hashRecordar(); if ($h === '') return;
+    $s = $db->prepare('SELECT r.user_id, r.via FROM recordados r JOIN users u ON u.id = r.user_id AND u.activo = 1 WHERE r.hash = ? AND r.vence > ?');
+    $s->execute([$h, time()]);
+    $r = $s->fetch();
+    if (!$r) { cookieRecordar('', 1); return; }
+    session_regenerate_id(true);
+    $_SESSION = ['uid' => (int)$r['user_id'], 'via' => $r['via']];
+    $vence = time() + RECORDAR_SEGUNDOS;
+    $db->prepare('UPDATE recordados SET vence = ? WHERE hash = ?')->execute([$vence, $h]);
+    cookieRecordar($_COOKIE[RECORDAR], $vence);
+}
+// Cierra los otros celulares de un usuario (cambio de contraseña, cuenta desactivada). El que hace el pedido sigue.
+function olvidarOtros(PDO $db, int $uid): void {
+    $db->prepare('DELETE FROM recordados WHERE user_id = ? AND hash <> ?')->execute([$uid, hashRecordar()]);
+}
+
 function me(PDO $db): ?array {
+    if (empty($_SESSION['uid'])) retomarSesion($db);
     if (empty($_SESSION['uid'])) return null;
     $s = $db->prepare("SELECT id, usuario, nombre, rol, clerk_id IS NOT NULL AS cuenta_cindy, pass_hash <> '' AS tiene_clave FROM users WHERE id = ? AND activo = 1");
     $s->execute([$_SESSION['uid']]);
@@ -136,6 +173,7 @@ case 'setup': {
     seed($db);
     session_regenerate_id(true);
     $_SESSION['uid'] = $adminId;
+    if (!empty($in['recordar'])) recordar($db, $adminId, 'propio');
     out(['ok' => true]);
 }
 
@@ -151,6 +189,7 @@ case 'login': {
     }
     session_regenerate_id(true);
     $_SESSION = ['uid' => (int)$r['id']];
+    if (!empty($in['recordar'])) recordar($db, (int)$r['id'], 'propio');
     out(['ok' => true]);
 }
 
@@ -177,18 +216,24 @@ case 'clerk_login': {
     }
     session_regenerate_id(true);
     $_SESSION = ['uid' => (int)$r['id'], 'via' => 'clerk'];
+    if (!empty($in['recordar'])) recordar($db, (int)$r['id'], 'clerk');
     out(['ok' => true]);
 }
 
-case 'logout': { $_SESSION = []; session_destroy(); out(['ok' => true]); }
+case 'logout': {
+    $db->prepare('DELETE FROM recordados WHERE hash = ?')->execute([hashRecordar()]);
+    if (isset($_COOKIE[RECORDAR])) cookieRecordar('', 1);
+    $_SESSION = []; session_destroy(); out(['ok' => true]);
+}
 
 case 'password': {
     $u = need($db);
     if (!$u['tiene_clave']) fail('Entrás con la cuenta Cindy: la contraseña se cambia ahí, no en el panel');
     $s = $db->prepare('SELECT pass_hash FROM users WHERE id = ?'); $s->execute([$u['id']]);
-    if (!password_verify((string)($in['actual'] ?? ''), $s->fetchColumn())) fail('La contraseña actual no coincide', 401);
+    if (!password_verify((string)($in['actual'] ?? ''), $s->fetchColumn())) fail('La contraseña actual no coincide'); // no 401: el panel lo toma como sesión vencida
     if (strlen((string)($in['nueva'] ?? '')) < 8) fail('La nueva contraseña debe tener al menos 8 caracteres');
     $db->prepare('UPDATE users SET pass_hash = ? WHERE id = ?')->execute([password_hash($in['nueva'], PASSWORD_DEFAULT), $u['id']]);
+    olvidarOtros($db, $u['id']);
     out(['ok' => true]);
 }
 
@@ -306,6 +351,7 @@ case 'user_save': {
         if ($p['rol'] === 'admin' && $p['activo'] && ($rol !== 'admin' || !$activo) && countAdmins($db) < 2) fail('Tiene que quedar al menos un administrador');
         $db->prepare('UPDATE users SET nombre=?, rol=?, activo=? WHERE id=?')->execute([$nombre, $rol, $activo, $id]);
         if ($pass !== '') $db->prepare('UPDATE users SET pass_hash=? WHERE id=?')->execute([password_hash($pass, PASSWORD_DEFAULT), $id]);
+        if ($pass !== '' || !$activo) olvidarOtros($db, $id);
     } else {
         $usuario = strtolower(str($in['usuario'] ?? '', 40));
         if (!preg_match('/^[a-z0-9._-]{3,40}$/', $usuario)) fail('Usuario: 3 a 40 letras, números, punto o guion');

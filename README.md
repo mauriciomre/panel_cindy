@@ -23,3 +23,11 @@ La pantalla de ingreso ofrece "Entrar con cuenta Cindy" (la misma cuenta de rót
 - Salir con cuenta Cindy cierra también la sesión de Clerk en ese navegador, para que en una PC compartida no entre el siguiente con la cuenta anterior.
 - Configuración en `clerk.php`: `CLERK_PUBLISHABLE_KEY` (pública; hoy la instancia Development) y `CLERK_ORIGENES`. Al pasar Clerk a Production, cambiar la clave a `pk_live_...`. Dejarla vacía apaga el botón.
 - El hosting necesita las extensiones `openssl` y `curl` de PHP (o `allow_url_fopen`).
+
+## Versión para celular (app instalable)
+En pantallas de hasta 820 px o táctiles el panel usa otra interfaz (`assets/movil.js` y `assets/movil.css`). La PC sigue con las vistas de `app.js` y `style.css`.
+- **Atrás vuelve al panel:** las herramientas se abren en la misma ventana. Buscar, Personalizar y cada hoja suman un paso al historial, así el gesto o botón "atrás" del teléfono las cierra de a una.
+- **Instalar:** `manifest.webmanifest` e `iconos/`. En Android el panel lo ofrece solo (también en Cuenta → Instalar en el celular); en iPhone es Compartir → Agregar a inicio. Necesita HTTPS: `.htaccess` redirige el dominio de producción.
+- **Sin señal:** `sw.js` guarda la pantalla del panel y sus archivos (primero la red, después la copia). `api.php` nunca se guarda.
+- **Sesión:** en el teléfono queda abierta 60 días desde el último uso (tabla `recordados`, que guarda solo el hash; el plazo es `RECORDAR_SEGUNDOS` en `api.php`). Se corta al salir, al cambiar la contraseña y al desactivar o borrar el usuario. En la PC vence como siempre, aunque la ventana sea angosta.
+- **Al cambiar algo de `assets/`**, subir el número de `?v=` en `index.html`: los celulares reemplazan solos la copia guardada.

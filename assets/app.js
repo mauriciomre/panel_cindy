@@ -18,11 +18,15 @@ function toast(msg) {
   const t = document.getElementById('toast'); t.textContent = msg; t.classList.add('show');
   clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2600);
 }
-async function load() {
-  const d = await api('state');
+function usar(d) {
   S.user = d.user; S.setup = !!d.setup; S.clerkPk = d.clerk_pk || '';
   if (d.user) { S.cats = d.categorias; S.apps = d.apps; }
-  S.loaded = true; render();
+  S.firma = JSON.stringify(d); S.loaded = true;
+}
+// suave: si no cambió nada, no redibuja (en el celular se actualiza de fondo mientras alguien puede estar tocando).
+async function load(suave) {
+  const d = await api('state'), igual = suave && JSON.stringify(d) === S.firma;
+  usar(d); Movil.alCargar(d); if (!igual) render();
 }
 async function act(fn, okMsg) {
   try { await fn(); await load(); if (okMsg) toast(okMsg); } catch (e) { toast(e.message); }
@@ -46,7 +50,8 @@ function groups() {
 /* ---------- Vistas ---------- */
 function render() {
   if (!S.loaded) { $app.innerHTML = ''; return; }
-  if (!S.user) return renderAuth();
+  if (!S.user) { Movil.sinUsuario(); return renderAuth(); }
+  if (Movil.activo()) return Movil.render();
   const favs = S.apps.filter(a => a.favorita && !a.oculta).sort(byFav);
   const hidden = S.apps.filter(a => a.oculta).sort(byUser);
   const searching = S.q.trim() !== '';
@@ -112,7 +117,7 @@ function tile(a, gid) {
 function renderAuth() {
   const setup = S.setup;
   $app.innerHTML = `<div class="center"><form class="card" id="auth" autocomplete="on">
-    <div class="brand">CINDY<small>PANEL</small></div>
+    ${Movil.activo() ? Movil.marca() : '<div class="brand">CINDY<small>PANEL</small></div>'}
     <h1>${setup ? 'Crear administrador' : 'Ingresá a tu panel'}</h1>
     <p class="sub">${setup ? 'Primera vez: creá la cuenta con la que vas a administrar el panel.' : 'Todas las herramientas del equipo en un solo lugar.'}</p>
     ${!setup && S.clerkPk ? `<button type="button" class="btn primary" id="cc-btn" style="width:100%" disabled>Cargando cuenta Cindy…</button>
@@ -126,10 +131,10 @@ function renderAuth() {
   document.getElementById('auth').onsubmit = async e => {
     e.preventDefault();
     const v = id => document.getElementById(id)?.value ?? '';
-    try { await api(setup ? 'setup' : 'login', { usuario: v('usuario'), password: v('password'), nombre: v('nombre') }); await load(); }
+    try { await api(setup ? 'setup' : 'login', { usuario: v('usuario'), password: v('password'), nombre: v('nombre'), recordar: Movil.esTelefono() }); await load(); }
     catch (er) { document.getElementById('err').textContent = er.message; }
   };
-  document.getElementById(setup ? 'nombre' : 'usuario').focus();
+  if (!Movil.activo()) document.getElementById(setup ? 'nombre' : 'usuario').focus(); // en el celular abriría el teclado encima
   if (!setup && S.clerkPk) prepararCuentaCindy();
 }
 
@@ -156,7 +161,7 @@ async function entrarConCuentaCindy() {
   try {
     const token = await CuentaCindy.token();
     if (!token) throw new Error('No hay una cuenta Cindy abierta');
-    await api('clerk_login', { token });
+    await api('clerk_login', { token, recordar: Movil.esTelefono() });
     sessionStorage.removeItem(CC_MARCA);
     await load();
   } catch (e) {
@@ -166,7 +171,8 @@ async function entrarConCuentaCindy() {
 }
 
 /* ---------- Modales ---------- */
-function modal(html, onMount) {
+function modal(html, onMount, clave) {
+  if (Movil.activo()) return Movil.hoja(html, onMount, clave);
   closeModal();
   const o = document.createElement('div'); o.className = 'overlay'; o.id = 'ov';
   o.innerHTML = `<div class="modal" role="dialog" aria-modal="true">${html}</div>`;
@@ -176,7 +182,8 @@ function modal(html, onMount) {
   onMount && onMount(o);
   return o;
 }
-const closeModal = () => document.getElementById('ov')?.remove();
+const closeModal = () => { if (!Movil.cerrarHoja()) document.getElementById('ov')?.remove(); };
+const confirmar = (msg, aceptar) => Movil.activo() ? CuentaCindy.confirmar(msg, { aceptar }) : Promise.resolve(confirm(msg));
 
 function appForm(app, catId) {
   const editing = !!app;
@@ -230,10 +237,10 @@ async function usersModal() {
     o.querySelectorAll('[data-ue]').forEach(b => b.onclick = () => userForm(list.find(u => u.id == b.dataset.ue)));
     o.querySelectorAll('[data-ud]').forEach(b => b.onclick = async () => {
       const u = list.find(x => x.id == b.dataset.ud);
-      if (!confirm(`¿Borrar a ${u.nombre}? Se pierden también sus enlaces y preferencias.`)) return;
+      if (!await confirmar(`¿Borrar a ${u.nombre}? Se pierden también sus enlaces y preferencias.`, 'Borrar')) return;
       try { await api('user_delete', { id: u.id }); toast('Usuario borrado'); usersModal(); } catch (e) { toast(e.message); }
     });
-  });
+  }, 'usuarios');
 }
 function userForm(u) {
   modal(`<h2>${u ? 'Editar usuario' : 'Nuevo usuario'}</h2><form id="uf">
@@ -254,30 +261,38 @@ function userForm(u) {
   });
 }
 
+async function salir() {
+  // Con cuenta Cindy también se cierra Clerk en este navegador: si no, quien use la PC después
+  // entraría con la cuenta anterior al tocar "Entrar con cuenta Cindy".
+  if (S.user.via === 'clerk' && S.clerkPk) { try { if (await CuentaCindy.cargar(S.clerkPk)) await CuentaCindy.salir(); } catch (e) { /* sigue igual */ } }
+  sessionStorage.removeItem(CC_MARCA);
+  await api('logout', {}); closeModal(); S.edit = false; S.q = ''; await load();
+}
+async function restaurar() {
+  if (await confirmar('¿Restaurar el orden y las preferencias de tu panel?', 'Restaurar')) { closeModal(); act(() => api('reset_prefs', {}), 'Panel restaurado'); }
+}
+const CLAVE_FORM = `<form id="pf"><label class="f" for="p-a">Contraseña actual</label><input class="in" id="p-a" type="password" autocomplete="current-password" required>
+    <label class="f" for="p-n">Nueva contraseña (mínimo 8)</label><input class="in" id="p-n" type="password" autocomplete="new-password" required>
+    <p class="err" id="err" role="alert"></p><button class="btn">Cambiar contraseña</button></form>`;
+function conectarClave(o) {
+  o.querySelector('#pf').onsubmit = async e => { e.preventDefault(); try { await api('password', { actual: o.querySelector('#p-a').value, nueva: o.querySelector('#p-n').value }); closeModal(); toast('Contraseña cambiada'); } catch (er) { o.querySelector('#err').textContent = er.message; } };
+}
 function accountModal() {
   modal(`<h2>${esc(S.user.nombre)}</h2><p class="sub" style="color:var(--ink-2);margin:0 0 8px">${esc(S.user.usuario)} · ${ROL[S.user.rol] || S.user.rol}${S.user.via === 'clerk' ? ' · Entraste con tu cuenta Cindy' : ''}</p>
-    <form id="pf" ${S.user.tiene_clave ? '' : 'hidden'}><label class="f" for="p-a">Contraseña actual</label><input class="in" id="p-a" type="password" autocomplete="current-password" required>
-    <label class="f" for="p-n">Nueva contraseña (mínimo 8)</label><input class="in" id="p-n" type="password" autocomplete="new-password" required>
-    <p class="err" id="err" role="alert"></p><button class="btn">Cambiar contraseña</button></form>
+    ${S.user.tiene_clave ? CLAVE_FORM : ''}
     <div class="row" style="margin-top:14px;border:0"><div class="grow"><b>Restaurar mi panel</b><small>Borra tus favoritas, ocultas y orden. Tus enlaces propios se conservan.</small></div><button class="btn sm" data-reset>${icon('rotate-ccw', 16)} Restaurar</button></div>
     <div class="modal-actions"><button class="btn" data-x>Cerrar</button><button class="btn danger" data-out>${icon('log-out', 18)} Salir</button></div>`, o => {
     o.querySelector('[data-x]').onclick = closeModal;
-    o.querySelector('[data-out]').onclick = async () => {
-      // Con cuenta Cindy también se cierra Clerk en este navegador: si no, quien use la PC después
-      // entraría con la cuenta anterior al tocar "Entrar con cuenta Cindy".
-      if (S.user.via === 'clerk' && S.clerkPk) { try { if (await CuentaCindy.cargar(S.clerkPk)) await CuentaCindy.salir(); } catch (e) { /* sigue igual */ } }
-      sessionStorage.removeItem(CC_MARCA);
-      await api('logout', {}); closeModal(); S.edit = false; S.q = ''; await load();
-    };
-    o.querySelector('[data-reset]').onclick = () => { if (confirm('¿Restaurar el orden y las preferencias de tu panel?')) { closeModal(); act(() => api('reset_prefs', {}), 'Panel restaurado'); } };
-    o.querySelector('#pf').onsubmit = async e => { e.preventDefault(); try { await api('password', { actual: o.querySelector('#p-a').value, nueva: o.querySelector('#p-n').value }); closeModal(); toast('Contraseña cambiada'); } catch (er) { o.querySelector('#err').textContent = er.message; } };
+    o.querySelector('[data-out]').onclick = salir;
+    o.querySelector('[data-reset]').onclick = restaurar;
+    if (S.user.tiene_clave) conectarClave(o);
   });
 }
 
 /* ---------- Acciones ---------- */
 const appById = id => S.apps.find(a => a.id == id);
 function move(id, gid, dir) {
-  const ids = [...document.querySelectorAll(`.grid[data-g="${gid}"] > .tile`)].map(t => +t.dataset.id);
+  const ids = [...document.querySelectorAll(`[data-g="${gid}"] > [data-id]`)].map(t => +t.dataset.id);
   const i = ids.indexOf(+id), j = i + dir;
   if (i < 0 || j < 0 || j >= ids.length) return;
   [ids[i], ids[j]] = [ids[j], ids[i]];
@@ -292,25 +307,30 @@ function moveCat(id, dir) {
 
 $app.addEventListener('click', e => {
   const b = e.target.closest('[data-a]'); if (!b) return;
-  const t = b.closest('.tile'); const id = t?.dataset.id, gid = t?.dataset.g;
-  switch (b.dataset.a) {
+  const t = b.closest('.tile, .m-fila');
+  accion(b.dataset.a, { id: t?.dataset.id, gid: t?.dataset.g, cat: b.dataset.cat ?? b.dataset.id });
+});
+async function accion(a, { id, gid, cat }) {
+  switch (a) {
     case 'toggle-edit': S.edit = !S.edit; S.q = ''; render(); break;
     case 'users': usersModal(); break;
     case 'account': accountModal(); break;
-    case 'app-new': appForm(null, +b.dataset.cat || null); break;
+    case 'app-new': appForm(null, +cat || null); break;
     case 'app-edit': appForm(appById(id)); break;
-    case 'app-del': { const a = appById(id); if (confirm(`¿Borrar "${a.nombre}"?` + (a.owner_id === null ? ' Desaparece para todo el equipo.' : ''))) act(() => api('app_delete', { id: a.id }), 'Borrada'); break; }
+    case 'app-del': { const h = appById(id); if (await confirmar(`¿Borrar "${h.nombre}"?` + (h.owner_id === null ? ' Desaparece para todo el equipo.' : ''), 'Borrar')) act(() => api('app_delete', { id: h.id }), 'Borrada'); break; }
     case 'fav': act(() => api('pref', { app_id: +id, favorita: !appById(id).favorita })); break;
     case 'hide': act(() => api('pref', { app_id: +id, oculta: !appById(id).oculta }), appById(id).oculta ? 'Herramienta visible otra vez' : 'Oculta (la recuperás en Personalizar)'); break;
     case 'up': move(id, gid, -1); break;
     case 'down': move(id, gid, 1); break;
     case 'cat-new': catForm(null); break;
-    case 'cat-edit': catForm(S.cats.find(c => c.id == b.dataset.id)); break;
-    case 'cat-del': { const c = S.cats.find(c => c.id == b.dataset.id); if (confirm(`¿Borrar la categoría "${c.nombre}"? Sus herramientas pasan a "Otras herramientas".`)) act(() => api('cat_delete', { id: c.id }), 'Categoría borrada'); break; }
-    case 'cat-up': moveCat(b.dataset.id, -1); break;
-    case 'cat-down': moveCat(b.dataset.id, 1); break;
+    case 'cat-edit': catForm(S.cats.find(c => c.id == cat)); break;
+    case 'cat-del': { const c = S.cats.find(c => c.id == cat); if (await confirmar(`¿Borrar la categoría "${c.nombre}"? Sus herramientas pasan a "Otras herramientas".`, 'Borrar')) act(() => api('cat_delete', { id: c.id }), 'Categoría borrada'); break; }
+    case 'cat-up': moveCat(cat, -1); break;
+    case 'cat-down': moveCat(cat, 1); break;
+    case 'mas': Movil.menuHerramienta(id, gid); break;
+    case 'cat-mas': Movil.menuCategoria(cat); break;
   }
-});
+}
 
 // Buscador: re-renderiza conservando el foco; Enter abre el primer resultado.
 $app.addEventListener('input', e => {
@@ -342,4 +362,4 @@ $app.addEventListener('drop', e => {
 });
 $app.addEventListener('dragend', () => { drag = null; document.querySelectorAll('.dragging,.over').forEach(x => x.classList.remove('dragging', 'over')); });
 
-load().catch(e => { $app.innerHTML = `<div class="center"><div class="card"><h1>No se pudo cargar</h1><p class="sub">${esc(e.message)}</p></div></div>`; });
+load(Movil.arrancar()).catch(e => { if (!Movil.fallo(e)) $app.innerHTML = `<div class="center"><div class="card"><h1>No se pudo cargar</h1><p class="sub">${esc(e.message)}</p></div></div>`; });

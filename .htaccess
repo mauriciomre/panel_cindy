@@ -1,0 +1,22 @@
+# Panel Cindy en Ferozo (Apache).
+
+# 1) Siempre por HTTPS: la app instalable y la cuenta Cindy lo necesitan. Solo en el dominio real (en Docker no aplica).
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteCond %{HTTP_HOST} ^panel\.bagsstore\.com\.ar$ [NC]
+  RewriteCond %{HTTPS} !=on
+  RewriteCond %{HTTP:X-Forwarded-Proto} !=https
+  RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+</IfModule>
+
+# 2) Un RewriteEngine propio anula las reglas del .htaccess de public_html: .git se bloquea también acá.
+#    data/ la cierra su propio data/.htaccess.
+RedirectMatch 404 /\.git
+
+# 3) App instalable: tipo del manifest, y que el celular pregunte siempre si hay versión nueva.
+AddType application/manifest+json .webmanifest
+<IfModule mod_headers.c>
+  <FilesMatch "^(index\.html|sw\.js|manifest\.webmanifest)$">
+    Header set Cache-Control "no-cache"
+  </FilesMatch>
+</IfModule>

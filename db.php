@@ -46,5 +46,12 @@ function getDB(): PDO {
     $cols = array_column($db->query('PRAGMA table_info(users)')->fetchAll(), 'name');
     if (!in_array('clerk_id', $cols, true)) $db->exec('ALTER TABLE users ADD COLUMN clerk_id TEXT');
     $db->exec('CREATE UNIQUE INDEX IF NOT EXISTS users_clerk_id ON users(clerk_id)');
+    // Celulares con la sesión abierta. Se guarda solo el hash: con una copia de la base no se puede entrar.
+    $db->exec("CREATE TABLE IF NOT EXISTS recordados (
+        hash TEXT PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        via TEXT NOT NULL DEFAULT 'propio',
+        vence INTEGER NOT NULL
+    )");
     return $db;
 }
