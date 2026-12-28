@@ -81,7 +81,7 @@ function render() {
   </div></header>
   <main class="${S.edit ? 'edit' : ''}">
     <div class="hello"><h1>Hola, ${esc(S.user.nombre.split(' ')[0])}</h1><p>${S.apps.filter(a => !a.oculta).length} herramientas</p></div>
-    ${S.edit ? `<div class="editbar"><span>Modo personalizar: marcá favoritas con la estrella, ocultá las que no uses, reordenalas con las flechas o arrastrándolas, y agregá tus propios enlaces. Esto cambia solo <b>tu</b> panel${isAdmin() ? '; las herramientas y categorías del equipo las editás con el lápiz' : ''}.</span></div>` : ''}
+    ${S.edit ? `<div class="editbar"><span>Modo personalizar: marcá favoritas con la estrella, ocultá las que no uses, reordenalas con las flechas o arrastrándolas, y agregá tus propios enlaces. Esto cambia solo <b>tu</b> panel${isAdmin() ? '; las herramientas y categorías del equipo las editás con el lápiz, y con el ícono de tienda elegís cuáles ve salón' : ''}.</span></div>` : ''}
     ${body}
   </main>`;
 }
@@ -90,6 +90,7 @@ const section = (title, ic, inner, g, fav) => `<section class="sec"><div class="
 const addTile = cid => `<button class="tile add-tile" data-a="app-new" data-cat="${cid}">${icon('plus', 20)} Agregar herramienta</button>`;
 const grid = (items, gid) => `<div class="grid" data-g="${gid}">${items.map(a => tile(a, gid)).join('')}</div>`;
 
+const textoSalon = a => a.visibilidad === 'salon' ? 'Quitar de salón' : 'Mostrar a salón';
 function tile(a, gid) {
   const tags = (a.visibilidad === 'admin' && a.owner_id === null ? `<span class="tag">${icon('lock', 11)} Solo admin</span>` : '')
     + (a.visibilidad === 'salon' && a.owner_id === null && S.user.rol !== 'salon' ? `<span class="tag">${icon('store', 11)} Salón</span>` : '')
@@ -110,6 +111,7 @@ function tile(a, gid) {
         ${inGroup ? `<span class="chip grip" title="Arrastrar">${icon('grip', 16)}</span><button class="chip" data-a="up" aria-label="Mover antes">${icon('arrow-up', 16)}</button><button class="chip" data-a="down" aria-label="Mover después">${icon('arrow-down', 16)}</button>` : ''}
         ${hid ? '' : `<button class="chip ${a.favorita ? 'on' : ''}" data-a="fav" aria-label="${a.favorita ? 'Quitar de favoritas' : 'Marcar favorita'}" aria-pressed="${!!a.favorita}">${icon('star', 16, !!a.favorita)}</button>`}
         <button class="chip ${hid ? 'on' : ''}" data-a="hide" aria-label="${hid ? 'Volver a mostrar' : 'Ocultar'}">${icon(hid ? 'eye' : 'eye-off', 16)}</button>
+        ${isAdmin() && a.owner_id === null ? `<button class="chip ${a.visibilidad === 'salon' ? 'on' : ''}" data-a="salon" aria-label="${textoSalon(a)}" title="${textoSalon(a)}" aria-pressed="${a.visibilidad === 'salon'}">${icon('store', 16)}</button>` : ''}
         ${canEdit(a) ? `<button class="chip" data-a="app-edit" aria-label="Editar">${icon('pencil', 16)}</button><button class="chip danger" data-a="app-del" aria-label="Borrar">${icon('trash', 16)}</button>` : ''}
       </div></div></div>`;
 }
@@ -318,6 +320,13 @@ async function accion(a, { id, gid, cat }) {
     case 'app-new': appForm(null, +cat || null); break;
     case 'app-edit': appForm(appById(id)); break;
     case 'app-del': { const h = appById(id); if (await confirmar(`¿Borrar "${h.nombre}"?` + (h.owner_id === null ? ' Desaparece para todo el equipo.' : ''), 'Borrar')) act(() => api('app_delete', { id: h.id }), 'Borrada'); break; }
+    case 'salon': {
+      const h = appById(id), poner = h.visibilidad !== 'salon';
+      // Pasar de "solo admin" a salón la abre a todo el equipo: se confirma.
+      if (h.visibilidad === 'admin' && !await confirmar(`"${h.nombre}" hoy es solo para administradores. ¿Mostrarla a todo el equipo, incluido salón?`, 'Mostrar')) break;
+      act(() => api('app_salon', { id: h.id, salon: poner }), poner ? 'Salón ya la ve' : 'Salón ya no la ve. La ven usuarios y administradores');
+      break;
+    }
     case 'fav': act(() => api('pref', { app_id: +id, favorita: !appById(id).favorita })); break;
     case 'hide': act(() => api('pref', { app_id: +id, oculta: !appById(id).oculta }), appById(id).oculta ? 'Herramienta visible otra vez' : 'Oculta (la recuperás en Personalizar)'); break;
     case 'up': move(id, gid, -1); break;

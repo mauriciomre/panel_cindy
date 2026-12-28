@@ -123,7 +123,7 @@ const Movil = (() => {
   const boton = (a, ic, texto, clase = '', lleno = false) => `<button type="button" class="m-ico ${clase}" data-a="${a}" aria-label="${esc(texto)}">${icon(ic, 20, lleno)}</button>`;
   const fila = (a, gid) => `<li class="m-fila" data-id="${a.id}" data-g="${gid}">${gid === 'hid' ? '' : `<span class="m-asa" aria-hidden="true">${icon('grip', 20)}</span>`}${insignia(a, 20)}
     <span class="m-txt"><b>${esc(a.nombre)}</b><small>${detalle(a)}</small></span>${
-    gid === 'hid' ? boton('hide', 'eye', 'Volver a mostrar ' + a.nombre) : boton('fav', 'star', (a.favorita ? 'Quitar de favoritas ' : 'Marcar favorita ') + a.nombre, a.favorita ? 'on' : '', !!a.favorita)}${boton('mas', 'ellipsis-vertical', 'Más opciones de ' + a.nombre)}</li>`;
+    gid === 'hid' ? boton('hide', 'eye', 'Volver a mostrar ' + a.nombre) : boton('fav', 'star', (a.favorita ? 'Quitar de favoritas ' : 'Marcar favorita ') + a.nombre, a.favorita ? 'on' : '', !!a.favorita)}${isAdmin() && a.owner_id === null ? boton('salon', 'store', textoSalon(a) + ': ' + a.nombre, a.visibilidad === 'salon' ? 'on' : '') : ''}${boton('mas', 'ellipsis-vertical', 'Más opciones de ' + a.nombre)}</li>`;
   const lista = (items, gid) => `<ul class="m-lista" data-g="${gid}">${items.map(a => fila(a, gid)).join('')}</ul>`;
 
   function vistaEditar() {
@@ -137,7 +137,7 @@ const Movil = (() => {
     }
     if (ocultas.length) c += seccion('Ocultas (solo vos no las ves)', lista(ocultas, 'hid'));
     return `<header class="m-cab"><div><h1>Personalizar</h1></div><button type="button" class="btn primary" data-ir="panel">Listo</button></header>
-      <p class="m-nota">Las favoritas, el orden y las ocultas son solo tuyas.${isAdmin() ? ' Las herramientas y categorías que edites cambian para todo el equipo.' : ''}</p><main>${c}</main>`;
+      <p class="m-nota">Las favoritas, el orden y las ocultas son solo tuyas.${isAdmin() ? ' Las herramientas y categorías que edites cambian para todo el equipo. Con el ícono de tienda elegís cuáles ve salón.' : ''}</p><main>${c}</main>`;
   }
   function editar() {
     abrirCapa({ clave: 'editar', cerrar: () => { S.edit = false; if (S.user) render(); } });

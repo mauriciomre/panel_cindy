@@ -297,6 +297,16 @@ case 'app_save': {
     out(['ok' => true, 'id' => $id]);
 }
 
+// Interruptor de salón en Personalizar: cambia solo quién la ve, sin abrir el formulario.
+case 'app_salon': {
+    $u = need($db);
+    if ($u['rol'] !== 'admin') fail('Solo administradores', 403);
+    $s = $db->prepare('UPDATE apps SET visibilidad = ? WHERE id = ? AND owner_id IS NULL');
+    $s->execute([!empty($in['salon']) ? 'salon' : 'todos', (int)($in['id'] ?? 0)]);
+    if (!$s->rowCount()) fail('No existe', 404);
+    out(['ok' => true]);
+}
+
 case 'app_delete': {
     $u = need($db);
     $id = (int)($in['id'] ?? 0);

@@ -94,6 +94,7 @@ a.abre .badge::after { content:""; position:absolute; inset:0; width:46%; height
 .m-fila .m-txt small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 li.m-fila { gap:8px; padding:6px 4px 6px 0; }
 li.m-fila .badge { margin-right:4px; } li.m-fila .m-ico + .m-ico { margin-left:-8px; }
+li.m-fila .m-ico { width:38px; } /* tres botones: el nombre tiene que entrar en una línea */
 [data-g="hid"] > .m-fila { padding-left:14px; } [data-g="hid"] .badge { opacity:.5; }
 .m-asa { display:grid; place-items:center; width:40px; height:48px; margin-right:-4px; color:var(--tenue); touch-action:none; cursor:grab; -webkit-user-select:none; user-select:none; }
 .m-fila.arrastra { z-index:2; border-radius:var(--r); border-top-color:transparent; box-shadow:var(--sombra-alta); }
