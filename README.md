@@ -27,7 +27,7 @@ La pantalla de ingreso ofrece "Entrar con cuenta Cindy" (la misma cuenta de rót
 ## Versión para celular (app instalable)
 En pantallas de hasta 820 px o táctiles el panel usa otra interfaz (`assets/movil.js` y `assets/movil.css`). La PC sigue con las vistas de `app.js` y `style.css`.
 - **Atrás vuelve al panel:** las herramientas se abren en la misma ventana. Buscar, Personalizar y cada hoja suman un paso al historial, así el gesto o botón "atrás" del teléfono las cierra de a una.
-- **Instalar:** `manifest.webmanifest` e `iconos/`. En Android el panel lo ofrece solo (también en Cuenta → Instalar en el celular); en iPhone es Compartir → Agregar a inicio. Necesita HTTPS: `.htaccess` redirige el dominio de producción.
+- **Instalar:** `manifest.webmanifest` e `iconos/`. El panel lo sugiere con un cartel en todo celular que no lo tenga instalado ("Ahora no" lo esconde 14 días; también está en Cuenta → Instalar en el celular). En Android, si Chrome ya habilitó la instalación, el botón la abre; si no, muestra los pasos. En iPhone es Compartir → Agregar a inicio. Necesita HTTPS: `.htaccess` redirige el dominio de producción.
 - **Sin señal:** `sw.js` guarda la pantalla del panel y sus archivos (primero la red, después la copia). `api.php` nunca se guarda.
 - **Sesión:** en PC y celular queda abierta 60 días desde el último uso (tabla `recordados`, que guarda solo el hash; el plazo es `RECORDAR_SEGUNDOS` en `api.php`). Se corta al salir, al cambiar la contraseña y al desactivar o borrar el usuario. En una PC compartida hay que tocar Salir.
 - **Al cambiar algo de `assets/`**, subir el número de `?v=` en `index.html`: los celulares reemplazan solos la copia guardada.

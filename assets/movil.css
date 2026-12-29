@@ -37,6 +37,7 @@
 }
 html { background:var(--fondo); scroll-padding:12px 0 calc(var(--barra) + 34px + var(--abajo)); }
 html.con-capa { overflow:hidden; }
+html.con-instalar { scroll-padding-bottom:calc(var(--barra) + 110px + var(--abajo)); } /* que el cartel no tape lo que se enfoca */
 body { background:var(--fondo); color:var(--texto); font-size:15px; line-height:1.45; -webkit-font-smoothing:antialiased; -webkit-tap-highlight-color:transparent; }
 ::selection { background:var(--naranja); color:#fff; }
 :focus-visible, .btn:focus-visible { outline:2px solid var(--naranja); outline-offset:2px; }

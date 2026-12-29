@@ -240,10 +240,10 @@ const Movil = (() => {
   let pedido = null; // el cartel de instalación de Chrome, guardado para mostrarlo cuando se toca el botón
   const instalada = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
   const esIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  addEventListener('beforeinstallprompt', e => { if (!activo()) return; e.preventDefault(); pedido = e; avisos(); });
-  addEventListener('appinstalled', () => { pedido = null; if (activo()) { avisos(); toast('Listo: el panel quedó instalado'); } });
+  addEventListener('beforeinstallprompt', e => { if (!activo()) return; e.preventDefault(); pedido = e; if (leer('panel-instalar') > Date.now() + 30 * 864e5) anotar('panel-instalar', null); avisos(); }); // si Chrome vuelve a ofrecer, la desinstalaron
+  addEventListener('appinstalled', () => { pedido = null; anotar('panel-instalar', Date.now() + 365 * 864e5); if (activo()) { avisos(); toast('Listo: el panel quedó instalado'); } });
   async function instalar() {
-    if (pedido) { const p = pedido; pedido = null; p.prompt(); await p.userChoice; return avisos(); }
+    if (pedido) { const p = pedido; pedido = null; p.prompt(); if ((await p.userChoice)?.outcome === 'accepted') anotar('panel-instalar', Date.now() + 365 * 864e5); return avisos(); }
     const pasos = esIOS()
       ? [[icon('share', 20), 'Tocá <b>Compartir</b>. Si no lo ves, está adentro del botón <b>···</b>, al lado de la dirección.'], [icon('square-plus', 20), 'Bajá y elegí <b>Agregar a inicio</b>.'], [icon('check', 20), 'Confirmá con <b>Agregar</b>.']]
       : [[icon('ellipsis-vertical', 20), 'Abrí el menú del navegador (los tres puntos).'], [icon('download', 20), 'Tocá <b>Instalar app</b> o <b>Agregar a la pantalla principal</b>.'], [icon('check', 20), 'Confirmá con <b>Instalar</b>.']];
@@ -254,7 +254,9 @@ const Movil = (() => {
   function avisos() {
     const red = document.getElementById('m-red'), inst = document.getElementById('m-instalar'); if (!red || !inst) return;
     red.innerHTML = S.sinRed ? `<div class="m-red">${icon('wifi-off', 20)}<span>Sin conexión con el panel. Ves lo último guardado.</span><button type="button" class="btn sm" data-ir="recargar">Reintentar</button></div>` : '';
-    const va = !instalada() && (pedido || esIOS()) && Date.now() > (leer('panel-instalar') || 0);
+    // En todo celular: Chrome habilita su cartel recién después de un rato de uso (y otros navegadores nunca);
+    // mientras tanto el botón muestra los pasos.
+    const va = !instalada() && (pedido || tactil.matches || esIOS()) && Date.now() > (leer('panel-instalar') || 0);
     raiz.classList.toggle('con-instalar', !!va);
     if (!va) inst.innerHTML = '';
     else if (!inst.firstChild) inst.innerHTML = `<div class="m-instalar"><img src="iconos/icono-192.png" alt="" width="40" height="40"><span><b>Instalá el panel</b><small>Se abre como una app</small></span><button type="button" class="btn primary sm" data-ir="instalar">Instalar</button><button type="button" class="m-ico" data-ir="no-instalar" aria-label="Ahora no">${icon('x', 18)}</button></div>`;
