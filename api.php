@@ -51,9 +51,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $in = json_decode(file_get_contents('php://input'), true) ?: [];
 }
 
-// Sesión que se mantiene en el celular. La de PHP vence a los ~24 minutos sin uso: al volver de una
-// herramienta, el panel pediría el ingreso otra vez. Con esto queda abierta 60 días desde el último uso.
-// Solo se activa si el ingreso viene con "recordar" (lo manda la versión para celular); la PC sigue igual.
+// Sesión que se mantiene. La de PHP vence a los ~24 minutos sin uso y al cerrar el navegador: para no pedir
+// el ingreso cada vez, queda abierta 60 días desde el último uso, en PC y celular. La corta "Salir".
+// Se activa cuando el ingreso viene con "recordar" (lo manda siempre la pantalla de ingreso).
 const RECORDAR = 'panel_recordar';
 const RECORDAR_SEGUNDOS = 60 * 86400;
 function cookieRecordar(string $token, int $vence): void {
@@ -81,7 +81,7 @@ function retomarSesion(PDO $db): void {
     $db->prepare('UPDATE recordados SET vence = ? WHERE hash = ?')->execute([$vence, $h]);
     cookieRecordar($_COOKIE[RECORDAR], $vence);
 }
-// Cierra los otros celulares de un usuario (cambio de contraseña, cuenta desactivada). El que hace el pedido sigue.
+// Cierra los otros equipos de un usuario (cambio de contraseña, cuenta desactivada). El que hace el pedido sigue.
 function olvidarOtros(PDO $db, int $uid): void {
     $db->prepare('DELETE FROM recordados WHERE user_id = ? AND hash <> ?')->execute([$uid, hashRecordar()]);
 }

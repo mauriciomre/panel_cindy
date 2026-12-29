@@ -11,7 +11,7 @@ const Movil = (() => {
   const oscuro = matchMedia('(prefers-color-scheme: dark)');
   const quieto = matchMedia('(prefers-reduced-motion: reduce)');
   const activo = () => medida.matches;
-  // Sesión larga y copia sin conexión: en un teléfono, una tablet o la app instalada. No en una PC con la ventana angosta.
+  // Copia sin conexión: en un teléfono, una tablet o la app instalada. No en una PC con la ventana angosta.
   const tactil = matchMedia('(pointer: coarse)');
   const esTelefono = () => activo() && (tactil.matches || instalada());
   const leer = k => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } };
@@ -322,6 +322,6 @@ const Movil = (() => {
   }
   const marca = () => `<div class="m-cab"><span class="isotipo" aria-hidden="true">C</span><div><b>Panel Cindy</b><p>Herramientas del equipo</p></div></div>`;
 
-  return { activo, esTelefono, render: dibujar, arrancar, alCargar, sinUsuario, fallo, marca, hoja, cuenta, menuHerramienta, menuCategoria,
+  return { activo, render: dibujar, arrancar, alCargar, sinUsuario, fallo, marca, hoja, cuenta, menuHerramienta, menuCategoria,
     cerrarHoja: () => activo() && capas.length > 0 && cerrarUna() };
 })();

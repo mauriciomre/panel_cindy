@@ -133,7 +133,7 @@ function renderAuth() {
   document.getElementById('auth').onsubmit = async e => {
     e.preventDefault();
     const v = id => document.getElementById(id)?.value ?? '';
-    try { await api(setup ? 'setup' : 'login', { usuario: v('usuario'), password: v('password'), nombre: v('nombre'), recordar: Movil.esTelefono() }); await load(); }
+    try { await api(setup ? 'setup' : 'login', { usuario: v('usuario'), password: v('password'), nombre: v('nombre'), recordar: true }); await load(); }
     catch (er) { document.getElementById('err').textContent = er.message; }
   };
   if (!Movil.activo()) document.getElementById(setup ? 'nombre' : 'usuario').focus(); // en el celular abriría el teclado encima
@@ -163,7 +163,7 @@ async function entrarConCuentaCindy() {
   try {
     const token = await CuentaCindy.token();
     if (!token) throw new Error('No hay una cuenta Cindy abierta');
-    await api('clerk_login', { token, recordar: Movil.esTelefono() });
+    await api('clerk_login', { token, recordar: true });
     sessionStorage.removeItem(CC_MARCA);
     await load();
   } catch (e) {
